@@ -89,7 +89,7 @@ function stopTimer() {
 function show(id) {
   document.querySelectorAll(".screen").forEach(s => s.classList.add("hidden"));
   $(id).classList.remove("hidden");
-  if (id === "screen-task") setLevelTheme(taskLeague());
+  if (id === "screen-task") setLevelTheme(plainTask() ? null : taskLeague());
   else if (id !== "screen-sprint") champTheme(0);
   $("btn-pause").classList.toggle("hidden", id !== "screen-task");
   $("btn-skip").classList.toggle("hidden", id !== "screen-task");
@@ -180,6 +180,7 @@ function roundsOf(ds, kind) {
 }
 function sommenOf(ds)   { return roundsOf(ds, "sommen"); }
 function kloksOf(ds)    { return roundsOf(ds, "klok"); }
+function rsnlOf(ds)     { return roundsOf(ds, "rsnl"); }
 function sprintsOf(ds)  { return sprintRounds(ds).length; }
 
 /* One pakket is one of each: the tafels, the sommen and the klok. */
@@ -211,7 +212,7 @@ function daySecs(ds) {
 /* Right and asked, counted over everything a day holds. */
 function dayTally(ds) {
   const rec = data.days[ds] || {};
-  const per = { tafels: { c: 0, n: 0 }, sommen: { c: 0, n: 0 }, klok: { c: 0, n: 0 } };
+  const per = { tafels: { c: 0, n: 0 }, sommen: { c: 0, n: 0 }, klok: { c: 0, n: 0 }, rsnl: { c: 0, n: 0 } };
   (rec.tiles || []).forEach((run, i) => {
     const kind = (rec.kinds || [])[i] || "sommen";
     for (const ch of run) {
@@ -222,8 +223,8 @@ function dayTally(ds) {
     }
   });
   sprintRounds(ds).forEach(r => { per.tafels.n += r.n || 0; per.tafels.c += r.right || 0; });
-  const n = per.tafels.n + per.sommen.n + per.klok.n;
-  const c = per.tafels.c + per.sommen.c + per.klok.c;
+  const n = per.tafels.n + per.sommen.n + per.klok.n + per.rsnl.n;
+  const c = per.tafels.c + per.sommen.c + per.klok.c + per.rsnl.c;
   return { per, n, c, score: n ? Math.round(100 * c / n) : null };
 }
 
@@ -261,7 +262,8 @@ function dayStrip(n) {
 const DOORS = [
   { key: "tafels", count: ds => sprintsOf(ds) },
   { key: "sommen", count: ds => sommenOf(ds) },
-  { key: "klok",   count: ds => kloksOf(ds) }
+  { key: "klok",   count: ds => kloksOf(ds) },
+  { key: "rsnl",   count: ds => rsnlOf(ds) }
 ];
 
 function shiftDay(ds, n) {
@@ -308,9 +310,9 @@ function renderHome() {
 
   // an unfinished round takes over ITS OWN door and leaves the other two
   // alone — see openRounds below
-  const opens = parent ? {} : { sommen: activeTask("sommen"), klok: activeTask("klok") };
+  const opens = parent ? {} : { sommen: activeTask("sommen"), klok: activeTask("klok"), rsnl: activeTask("rsnl") };
   const halfSprint = parent ? null : activeSprint();
-  const open = opens.sommen || opens.klok;
+  const open = opens.sommen || opens.klok || opens.rsnl;
   // an opdracht that was worked through but still has soms put aside is not at
   // "som 11 of 10" — it is back at the report card with a few left to do
   const left = open ? open.questions.filter(q => !q.solved && !q.failed).length : 0;
@@ -318,7 +320,7 @@ function renderHome() {
 
   // the three doors of the day, and how many times each has been through
   const ds = todayStr();
-  const n = { tafels: sprintsOf(ds), sommen: sommenOf(ds), klok: kloksOf(ds) };
+  const n = { tafels: sprintsOf(ds), sommen: sommenOf(ds), klok: kloksOf(ds), rsnl: rsnlOf(ds) };
   const pakkets = Math.min(n.tafels, n.sommen, n.klok);
   const badge = k => k === 0 ? "" : (k === 1 ? "✓" : `✓ ×${k}`);
   const door = (btn, label, badgeEl, times, half) => {
@@ -339,8 +341,9 @@ function renderHome() {
        halfSprint && { idx: halfSprint.i, queue: halfSprint.qs });
   door("btn-start", "start-label", "start-done", n.sommen, opens.sommen);
   door("btn-klok", "klok-label", "klok-done", n.klok, opens.klok);
+  door("btn-rsnl", "rsnl-label", "rsnl-done", n.rsnl, opens.rsnl);
 
-  const todo = DOORS.filter(d => n[d.key] === 0);
+  const todo = DOORS.filter(d => d.key !== "rsnl" && n[d.key] === 0);
   const tally = dayTally(ds);
   let status = t("today_todo");
   if (open) status = pastEnd
@@ -348,7 +351,7 @@ function renderHome() {
     : t("today_resume").replace("{n}", open.idx + 1).replace("{t}", open.queue.length);
   else if (pakkets >= 2) status = t("today_extra").replace("{n}", pakkets - 1);
   else if (pakkets === 1) status = t("today_done");
-  else if (todo.length < DOORS.length)
+  else if (todo.length < DOORS.length - 1)
     status = t("today_left").replace("{w}", todo.map(d => t("home_" + d.key)).join(" + "));
   if (parent) {
     status = liveBusy ? Store.watches().toUpperCase() + " " + t("live_busy")
@@ -358,7 +361,7 @@ function renderHome() {
   // than a sentence does, so the line goes quiet. But on a fresh morning there
   // are no chips and no badges, and that was exactly when it used to hide the
   // one thing it had to say: that all three doors want opening.
-  const saysMore = !!open || parent || pakkets >= 2 || !tally.n || todo.length < DOORS.length;
+  const saysMore = !!open || parent || pakkets >= 2 || !tally.n || todo.length < DOORS.length - 1;
   // the status sentence ("Je was bezig met som …") is no longer shown on home
   $("home-status").textContent = "";
   $("home-status").classList.add("hidden");
@@ -386,11 +389,13 @@ function renderHome() {
   $("btn-start").classList.toggle("hidden", parent);
   $("btn-klok").classList.toggle("hidden", parent);
   $("btn-klokles").classList.toggle("hidden", parent);
+  $("btn-rsnl").classList.toggle("hidden", parent);
   $("btn-sprint").classList.toggle("hidden", parent || sprintOff);
   $("btn-delen").classList.toggle("hidden", parent);
   $("btn-watch").classList.toggle("hidden", !parent);
   // the rapport is the one place "how is it going" lives, for both of them
   $("btn-report").classList.remove("hidden");
+  $("btn-planning").classList.remove("hidden");
 
 }
 
@@ -1112,7 +1117,7 @@ let opening = false;              // a door is being opened right now
    they travel with the child's record as data.secs. */
 const SECS_DEFAULT = {
   tafels: [3, 2, 1], delen: [10, 8, 6], sommen: [180, 120, 60],
-  klok: [180, 120, 60], klokles: [40, 30, 20]
+  klok: [180, 120, 60], rsnl: [180, 120, 60], klokles: [40, 30, 20]
 };
 function secsOf(cat, lvl) {
   const o = data && data.secs && data.secs[cat];
@@ -1120,10 +1125,15 @@ function secsOf(cat, lvl) {
   return typeof v === "number" && v > 0 ? v : SECS_DEFAULT[cat][lvl];
 }
 window.secsOf = secsOf;
-function taskCat(kind) { return (kind || (session && session.kind)) === "klok" ? "klok" : "sommen"; }
+function taskCat(kind) {
+  const k = kind || (session && session.kind);
+  return k === "klok" ? "klok" : k === "rsnl" ? "rsnl" : "sommen";
+}
 let qInt = null;
 
 function taskLeague() { return session && session.league ? session.league : 0; }
+/* redactiesommen.nl is plain: no leagues, no theme, no clock per question */
+function plainTask() { return !!session && session.kind === "rsnl"; }
 
 /* the story question's own clock: a bar that empties, and a skip when it runs out */
 function stopQClock() {
@@ -1149,7 +1159,7 @@ function tickQClock() {
 function startQClock(q) {
   stopQClock();
   const tp = tplOf(q);
-  if (!session || session.review || session.midRetry || finished(q) || (tp && tp.face)) return;
+  if (!session || session.review || session.midRetry || finished(q) || (tp && tp.face) || plainTask()) return;
   if (q.qLeft == null) q.qLeft = secsOf(taskCat(), taskLeague()) * 1000;
   q.qEnd = Date.now() + q.qLeft;
   $("task-qbar").classList.remove("hidden");
@@ -1164,8 +1174,8 @@ function taskLevel(kind) {
 }
 
 function startTask(kind, league) {
-  kind = kind === "klok" ? "klok" : "sommen";
-  if (league == null) league = taskLevel(kind);
+  kind = kind === "klok" ? "klok" : kind === "rsnl" ? "rsnl" : "sommen";
+  if (league == null) league = kind === "rsnl" ? 0 : taskLevel(kind);
   // Two tiles sit side by side and both stay live until the countdown lands,
   // so a quick pair of taps used to build two rounds and park the first one
   // unopened — a door advertising work that was never on screen.
@@ -1174,6 +1184,7 @@ function startTask(kind, league) {
   setTimeout(() => { opening = false; }, 250);
   if (activeTask(kind)) return resumeActive(kind);     // this door was left open
   const built = kind === "klok" ? Engine.buildFaceTask(TASK_N, data)
+              : kind === "rsnl" ? Engine.buildRsnlTask(TASK_N, data)
                                 : Engine.buildTask(TASK_N, data);
   session = {
     questions: built,
@@ -1189,6 +1200,12 @@ function startTask(kind, league) {
   session.queue = session.questions.map((_, i) => i);
   saveActive();                   // resumable from the very first som
   Live.startHeartbeat();          // keep the parent's mirror alive while thinking
+  if (kind === "rsnl") {          // no intro, no countdown: the first question is simply there
+    startTimer();
+    renderQuestion();
+    show("screen-task");
+    return;
+  }
   introReady(kind === "klok" ? "klok_word" : "sommen_word", league, TASK_N, `${fmtSecs(secsOf(taskCat(kind), league))} s`, () => runCountdown(() => {
     // walking out during the countdown puts the round down; what is counted
     // in then belongs to nothing
@@ -1403,7 +1420,7 @@ function resumeActive(kind) {
     questions: a.questions,
     pool: a.pool || [],
     kind: a.kind || "sommen",
-    league: a.league || 0,
+    league: a.kind === "rsnl" ? 0 : (a.league || 0),
     queue: a.queue,
     idx: pastEnd ? a.queue.length : Math.min(a.idx, a.queue.length - 1),
     firstPass: a.firstPass,
@@ -1502,6 +1519,9 @@ function renderQuestion() {
   const tplNow = tplOf(q);
   $("school-badge").classList.toggle("hidden", !(tplNow && tplNow.school));
   $("school-badge").title = t("school_badge");
+  // a som from redactiesommen.nl says so, with its logo and the niveau it was written for
+  $("rsnl-badge").classList.toggle("hidden", !(tplNow && tplNow.rsnl));
+  if (tplNow && tplNow.rsnl) $("rsnl-level").textContent = tplNow.rsnl.label;
   const box = $("answers");
   box.innerHTML = "";
   box.classList.add("fresh");     // no answer may look chosen before it is touched
@@ -1522,7 +1542,8 @@ function renderQuestion() {
       b.innerHTML = Klok.faceSVG(fh, fm, 150, true);   // compact: a dial this size
       b.setAttribute("aria-label", String(opt));
     } else {
-      b.textContent = opt;
+      // redactiesommen.nl shows the number alone; a round stored with units still reads clean
+      b.textContent = tplNow && tplNow.rsnl ? String(opt).split(" ")[0] : opt;
     }
     if (correcting) {
       if (i === q.chosen) { b.disabled = true; b.classList.add("wrong"); }
@@ -1678,7 +1699,7 @@ function answer(i, btn) {
    back. Only during the linear first sweep; the report card is its own world. */
 /* the two-try rule belongs to the redactiesommen and the klokkijken only */
 function flexibleTask() {
-  return !!session && (session.kind === "sommen" || session.kind === "klok");
+  return !!session && (session.kind === "sommen" || session.kind === "klok" || session.kind === "rsnl");
 }
 
 function comfortSwap(cat) {
@@ -1943,7 +1964,7 @@ function finishPass() {
   recordFirstPass();                 // waits until every som has been faced
   if (open.length === 0) {
     markDone100();          // this clears the active task — do not write it back
-    if (session.questions.every(q => q.solved || q.fixed)) return winTask();
+    if (session.kind !== "rsnl" && session.questions.every(q => q.solved || q.fixed)) return winTask();
   } else {
     session.nextQueue = open;
     // The round is not over, so nothing is booked yet — and the clock must
@@ -2210,7 +2231,8 @@ const OP_CATS = [
   { key: "delen", name: "Delen" },
   { key: "sommen", name: "Redactiesommen" },
   { key: "klokles", name: "Klok" },
-  { key: "klok", name: "Klokkijken" }
+  { key: "klok", name: "Klokkijken" },
+  { key: "rsnl", name: "Redactiesommen.nl" }
 ];
 let calYM = null;
 
@@ -3407,6 +3429,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // home
   $("btn-start").addEventListener("click", () => startTask("sommen"));
   $("btn-klok").addEventListener("click", () => startTask("klok"));
+  $("btn-rsnl").addEventListener("click", () => startTask("rsnl"));
   $("btn-klokles").addEventListener("click", () => Klokles.start(goHome));
   $("kl-quit").addEventListener("click", () => Klokles.quit());
   $("btn-sprint").addEventListener("click", () => startSprint(goHome));
@@ -3444,6 +3467,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // result
   $("btn-report").addEventListener("click", openReport);
+  $("btn-planning").addEventListener("click", openPlanning);
+  $("planning-back").addEventListener("click", goHome);
   $("report-back").addEventListener("click", goHome);
   $("btn-gotit").addEventListener("click", backToResult);
   $("btn-hint").addEventListener("click", toggleHint);

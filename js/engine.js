@@ -191,9 +191,12 @@ const Engine = {
      them off has left the category with nothing at all, in which case the
      opdracht wins: a som the parent dislikes beats no som to ask. */
   pickTemplate(cat, data, usedInTask) {
-    let pool = Rules.allowedIn(data, cat);
+    // Redactiesommen never ask with comma numbers (1,50 · 2,50): always dropped,
+    // even when the parent's rules would otherwise leave nothing
+    const noKomma = tp => !Traits.of(tp).includes("komma");
+    let pool = Rules.allowedIn(data, cat).filter(noKomma);
     if (!pool.length) {
-      pool = TEMPLATES.filter(tp => tp.cat === cat);
+      pool = TEMPLATES.filter(tp => tp.cat === cat && noKomma(tp));
       console.log(`[Oefensommen] alles uitgezet in "${cat}" — de regels zijn hier even opzij gezet`);
     }
     const today = new Date();
@@ -437,6 +440,37 @@ const Engine = {
     useF.concat(nWord ? order : []).forEach(tp => { data.recentTpl[tp.id] = today; });
     Store.save(data);
     return this.shuffle(out);
+  },
+
+  /* The redactiesommen.nl door: ten questions from the site's own bank, Groep 5
+     Midden and Eind mixed, spread over the soorten the site asks, and never one
+     this child has seen before (until the bank runs dry). */
+  buildRsnlTask(n, data) {
+    const live = TEMPLATES.filter(tp => tp.rsnl && Rules.allows(data, tp));
+    const all = live.length ? live : TEMPLATES.filter(tp => tp.rsnl);
+    const seen = new Set(data.seen || []);
+    const fresh = tp => !seen.has(this.sig({ tplId: tp.id, variantIdx: 0, vars: { i: tp.rsnl.i } }));
+    let pool = all.filter(fresh);
+    if (pool.length < n) pool = all;
+    // alternate the two niveaus, and rotate through the soorten within each
+    const by = lv => this.shuffle(pool.filter(tp => tp.rsnl.lv === lv));
+    const take = lv => {
+      const list = by(lv), used = new Set(), out = [];
+      while (list.length) {
+        const k = list.findIndex(tp => !used.has(tp.rsnl.cat));
+        if (k < 0) used.clear(); else { used.add(list[k].rsnl.cat); out.push(list.splice(k, 1)[0]); }
+      }
+      return out;
+    };
+    const m = take("m"), e = take("e"), picked = [];
+    while (picked.length < n && (m.length || e.length)) {
+      if (e.length && (picked.length % 2 || !m.length)) picked.push(e.shift());
+      else if (m.length) picked.push(m.shift());
+    }
+    const today = todayStr();
+    picked.forEach(tp => { data.recentTpl[tp.id] = today; });
+    Store.save(data);
+    return this.shuffle(picked.map(tp => this.makeQuestion(tp, 0)));
   },
 
   /* One fresh som of a category at the working level — used to slip a
